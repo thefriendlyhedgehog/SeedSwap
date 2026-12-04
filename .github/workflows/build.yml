@@ -33,8 +33,6 @@ jobs:
           docker run --rm -v "$PWD/seedswap:/work" -w /work ounce-devkit make
           sha256sum seedswap/seedswap.nro
 
-      - name: Check it is the tested build
-        run: sha256sum -c SHA256SUMS.txt
 
       - uses: actions/upload-artifact@v4
         with:

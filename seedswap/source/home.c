@@ -69,6 +69,7 @@ typedef struct {
     bool cartridge;    // the cartridge mark is cleared
     bool plain;
     bool program;      // a Program NCA
+    bool donor_sig;    // this program takes the donor host's signed ACID and signature
     uint64_t program_id;
 } Item;
 
@@ -342,7 +343,7 @@ static bool job_open(const char *base_path, const char *update_path, const char 
     if (!in->name[0]) nsp_name_from_file(base_path, in->name, sizeof(in->name));
     if (!in->name[0]) snprintf(in->name, sizeof(in->name), "%016llx", (unsigned long long)app->title_id);
     for (int i = 0; i < j->item_count; i++) {
-        const Item *it = &j->items[i];
+        Item *it = &j->items[i];
         in->contents++;
         in->bytes += (int64_t)it->size;
         in->converted += it->convert;
@@ -354,8 +355,10 @@ static bool job_open(const char *base_path, const char *update_path, const char 
         }
         if (!it->program || !(it->convert || it->cartridge || it->plain)) continue;
         // Loader checks every program's header signature with the key in main.npdm (retail Loader always does):
-        // a Switch 2 game in clear has none that holds, so it starts with a host's signature and ACID
-        if (it->plain && (it->program_id >> 56) == 0x04 && !j->donor.npdm) {
+        // a Switch 2 game in clear has none that holds, so it starts with a host's signature and ACID.
+        // Ask the NPDM, not the title ID: a Switch 1 game shipped with its Switch 2 Edition keeps a 01... ID
+        // but still loads as a 64-bit Switch 2 program, and a dump signature cannot hold for that either.
+        if (it->plain) {
             Nca n;
             memset(&n, 0, sizeof(n));
             uint8_t *npdm = NULL;
@@ -365,21 +368,30 @@ static bool job_open(const char *base_path, const char *update_path, const char 
             bool opened = nca_open(it->pkg, it->entry, &n, e2, sizeof(e2));
             bool read = opened && exefs_npdm(&n, &npdm, &nn, &room);
             if (opened) nca_close(&n);
-            if (!read) {
+            bool s2 = (it->program_id >> 56) == 0x04;
+            if (read && npdm_acid_key_bits(npdm, nn) == 3072) s2 = true;
+            if (!read && s2) {
+                free(npdm);
                 snprintf(err, errn, "The game's main.npdm can't be read.");
                 job_close(j);
                 return false;
             }
-            bool found = find_donor(npdm, nn, room, &j->donor, why, sizeof(why));
-            free(npdm);
-            if (!found) {
-                snprintf(err, errn, "%s", why);
-                job_close(j);
-                return false;
+            if (s2) {
+                it->donor_sig = true;
+                if (!j->donor.npdm) {
+                    bool found = find_donor(npdm, nn, room, &j->donor, why, sizeof(why));
+                    if (!found) {
+                        free(npdm);
+                        snprintf(err, errn, "%s", why);
+                        job_close(j);
+                        return false;
+                    }
+                    snprintf(in->signer, sizeof(in->signer), "%s", j->donor.name);
+                    app_log("HOME: %016llx starts with the signature of host %016llx (%s)",
+                            (unsigned long long)it->program_id, (unsigned long long)j->donor.id, j->donor.name);
+                }
             }
-            snprintf(in->signer, sizeof(in->signer), "%s", j->donor.name);
-            app_log("HOME: %016llx starts with the signature of host %016llx (%s)", (unsigned long long)it->program_id,
-                    (unsigned long long)j->donor.id, j->donor.name);
+            free(npdm);
         }
         in->code_infos++;
         bool known = false;
@@ -1170,7 +1182,14 @@ static bool find_donor(const uint8_t *game, size_t gn, uint64_t room, Donor *d, 
         free(info);
     }
     free(ents);
-    if (d->npdm) return true;
+    if (d->npdm) {
+        uint64_t gid = npdm_program(game, gn);
+        bool covers = npdm_acid_covers(d->npdm, d->n, gid);
+        app_log("HOME: donor %s (%016llx): its ACID %s %016llx%s", d->name, (unsigned long long)d->id,
+                covers ? "allows" : "does not allow", (unsigned long long)gid,
+                covers ? "" : " -- Loader will refuse the launch");
+        return true;
+    }
     snprintf(why, whyn, seen ? "None of the Switch 2 hosts SeedSwap knows can sign for this game."
                              : "A Switch 2 game from a dump needs a Switch 2 host to start from HOME. Add one in Hosts (-). "
                                "If SeedSwap still can't read it, turn on signature patches by adding a Switch 1 game to "
@@ -1764,7 +1783,7 @@ static bool install_item(Job *j, int index, ProgressFn cb, int64_t *done, bool *
     if (control & CONTROL_NAME) app_log("HOME: %s: made-up game name spaced: \"%s\"", n.e->name, made_up_name);
     if (control & CONTROL_CLIPS) app_log("HOME: %s: control data had video clips off; now on", n.e->name);
     bool signed_by_donor = false;
-    if (it->plain && h[0x205] == NCA_PROGRAM && j->donor.npdm && (rd64(h + 0x210) >> 56) == 0x04) {
+    if (it->plain && h[0x205] == NCA_PROGRAM && j->donor.npdm && it->donor_sig) {
         int r = donor_npdm(&n, h, &ds, &j->donor, err, errn);
         if (r < 0) {
             deltas_free(&ds);
