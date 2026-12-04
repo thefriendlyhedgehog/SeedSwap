@@ -1141,26 +1141,36 @@ static bool find_donor(const uint8_t *game, size_t gn, uint64_t room, Donor *d, 
         bool same = k < count;
         uint64_t id;
         if (!ents[i].is_dir || !hex_id(ents[i].name, &id) || (id >> 56) != 0x04) continue;
-        char p[160], w[200] = "";
+        char p[160], w[200] = "", ry[240] = "";
         uint8_t *npdm = NULL, *info = NULL;
         size_t n = 0, in = 0;
-        uint32_t off, size;
+        uint32_t off = 0, size = 0;
         snprintf(p, sizeof(p), "%s/%s/main.npdm", HOSTS_DIR, ents[i].name);
         bool ok = read_blob(VFS_SD, p, 0x4000, (void **)&npdm, &n);
         snprintf(p, sizeof(p), "%s/%s/codeinfo.bin", HOSTS_DIR, ents[i].name);
         ok = ok && read_blob(VFS_SD, p, 0x1000, (void **)&info, &in) && in == 0x1a4;
         if (ok && same) seen++;
-        ok = ok && npdm_acid_key_bits(npdm, n) == 3072 && npdm_host_ok(npdm, n, id, info, in, w, sizeof(w)) &&
-             acid_range(npdm, n, &off, &size) && off == goff &&
-             (same ? size == gsize
-                   : size > gsize && (((uint64_t)off + size + 3) & ~3ull) + aci_size <= room &&
-                         (((uint64_t)off + size + 3) & ~3ull) + aci_size <= 0x4000u + STAGE_NPDM_PAD);
-        if (ok) {
+        // Each check now says why it failed, so a rejected host is not a silent no.
+        if (!ok) snprintf(ry, sizeof(ry), "its main.npdm or codeinfo.bin could not be read");
+        else if (npdm_acid_key_bits(npdm, n) != 3072)
+            snprintf(ry, sizeof(ry), "its ACID key is not RSA-3072 (%u bits)", npdm_acid_key_bits(npdm, n));
+        else if (!npdm_host_ok(npdm, n, id, info, in, w, sizeof(w))) snprintf(ry, sizeof(ry), "%s", w);
+        else if (!acid_range(npdm, n, &off, &size) || off != goff)
+            snprintf(ry, sizeof(ry), "its ACID sits at 0x%x (size %u), the game's at 0x%x (size %u)", off, size, goff, gsize);
+        else if (!(same ? size == gsize
+                        : size > gsize && (((uint64_t)off + size + 3) & ~3ull) + aci_size <= room &&
+                          (((uint64_t)off + size + 3) & ~3ull) + aci_size <= 0x4000u + STAGE_NPDM_PAD))
+            snprintf(ry, sizeof(ry), "its ACID is %u bytes against the game's %u, in %llu bytes of room", size, gsize,
+                     (unsigned long long)room);
+        else {
             PolicyLine pol[12];
             int np = stage_policy(game, gn, npdm, n, 0, ents[i].name, pol, 12);
-            for (int k = 0; k < np; k++)
-                if (pol[k].level == POLICY_BLOCKER || strstr(pol[k].text, "could not be read")) ok = false;
+            for (int j2 = 0; j2 < np; j2++)
+                if (pol[j2].level == POLICY_BLOCKER || strstr(pol[j2].text, "could not be read"))
+                    snprintf(ry, sizeof(ry), "policy: %s", pol[j2].text);
         }
+        if (ry[0]) app_log("HOME: host %s not used: %s", ents[i].name, ry);
+        ok = ry[0] == 0;
         if (ok) {
             d->id = id;
             d->npdm = npdm;
