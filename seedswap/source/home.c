@@ -1122,9 +1122,9 @@ static uint32_t aci_pack(const uint8_t *aci, uint32_t n, uint8_t *out, uint32_t 
     return o;
 }
 
-// A Switch 2 host SeedSwap knows whose signed ACID covers the game's NPDM: one with an ACID of the same size first,
-// else a larger one when main.npdm has room to grow (room: donor_npdm moves the game's ACI0 after it). False with
-// a sentence in why.
+// A Switch 2 host SeedSwap knows whose signed ACID covers the game's NPDM. The donor's ACID replaces the
+// game's, so any size works: equal is a straight swap, smaller shortens the NPDM, larger needs room to grow
+// (donor_npdm moves the game's ACI0 after it). False with a sentence in why.
 static bool find_donor(const uint8_t *game, size_t gn, uint64_t room, Donor *d, char *why, size_t whyn) {
     memset(d, 0, sizeof(*d));
     VfsEntry *ents = NULL;
@@ -1157,9 +1157,9 @@ static bool find_donor(const uint8_t *game, size_t gn, uint64_t room, Donor *d, 
         else if (!npdm_host_ok(npdm, n, id, info, in, w, sizeof(w))) snprintf(ry, sizeof(ry), "%s", w);
         else if (!acid_range(npdm, n, &off, &size) || off != goff)
             snprintf(ry, sizeof(ry), "its ACID sits at 0x%x (size %u), the game's at 0x%x (size %u)", off, size, goff, gsize);
-        else if (!(same ? size == gsize
-                        : size > gsize && (((uint64_t)off + size + 3) & ~3ull) + aci_size <= room &&
-                          (((uint64_t)off + size + 3) & ~3ull) + aci_size <= 0x4000u + STAGE_NPDM_PAD))
+        else if (!(size <= gsize ||
+                   ((((uint64_t)off + size + 3) & ~3ull) + aci_size <= room &&
+                    (((uint64_t)off + size + 3) & ~3ull) + aci_size <= 0x4000u + STAGE_NPDM_PAD)))
             snprintf(ry, sizeof(ry), "its ACID is %u bytes against the game's %u, in %llu bytes of room", size, gsize,
                      (unsigned long long)room);
         else {
@@ -1225,7 +1225,7 @@ static int donor_npdm(Nca *n, uint8_t h[0xc00], Deltas *ds, const Donor *d, char
     int r = -1;
     if (!old || !nca_section_read(n, &s, at, old, (size_t)size) || memcmp(old, "META", 4) ||
         !acid_range(old, (size_t)size, &off, &len) || !acid_range(d->npdm, d->n, &doff, &dlen) ||
-        off != doff || dlen < len) {
+        off != doff) {
         snprintf(err, errn, "%s", layout);
         goto done;
     }
@@ -1282,11 +1282,11 @@ static int donor_npdm(Nca *n, uint8_t h[0xc00], Deltas *ds, const Donor *d, char
         }
         uint32_t aci_off = (off + dlen + 0xfu) & ~0xfu;
         new_size = aci_off + aci_new;
-        if ((uint64_t)new_size > room) {
+        if (new_size > size && (uint64_t)new_size > room) {
             aci_off = (off + dlen + 3u) & ~3u;
             new_size = aci_off + aci_new;
         }
-        if ((uint64_t)new_size > room || new_size > 0x4000u + STAGE_NPDM_PAD) {
+        if ((new_size > size && (uint64_t)new_size > room) || new_size > 0x4000u + STAGE_NPDM_PAD) {
             free(aci_packed);
             snprintf(err, errn, "The game's main.npdm has no room for %s's larger signature (%u bytes needed, %llu "
                      "available).", d->name, (unsigned)new_size, (unsigned long long)room);
