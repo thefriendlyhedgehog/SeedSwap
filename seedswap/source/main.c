@@ -12,7 +12,10 @@
 #include "ui.h"
 #include "util.h"
 
-int main(void) {
+#include <stdio.h>
+#include <string.h>
+
+int main(int argc, char **argv) {
     if (!plat_init()) return 1;
     ss_paths_init();
     app_log("SeedSwap %s started", SEEDSWAP_VERSION);
@@ -21,6 +24,21 @@ int main(void) {
     // Nintendo's patcher: copied from the system once, so the patch features work without a PC
     char err[200];
     compat_ensure_patcher(true, err, sizeof(err));
+    // A HOME forwarder starts this NRO with --launch=<title id>: run that game in its host and ask
+    // the system to start the host, instead of showing the library.
+    char launch_id[24] = "";
+    for (int i = 1; i < argc; i++)
+        if (!strncmp(argv[i], "--launch=", 9) && argv[i][9]) snprintf(launch_id, sizeof(launch_id), "%s", argv[i] + 9);
+    // hbmenu can't pass arguments: a HOME forwarder's NRO can be tried from there with a one-shot
+    // SD:/switch/seedswap/launch.ini holding "game=<title id>". It is deleted once read.
+    if (!launch_id[0]) lib_launch_pending(launch_id, sizeof(launch_id));
+    if (launch_id[0]) {
+        int rc = lib_launch(launch_id, err, sizeof(err));
+        if (rc) app_log("ERROR launch: %s", err);
+        else app_log("launch: the system was asked for the host");
+        plat_exit();
+        return rc;
+    }
     ui_init();
     while (plat_loop()) {
         if (!ui_input(plat_buttons_down())) break;

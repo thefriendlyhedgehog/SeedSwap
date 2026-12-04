@@ -1025,3 +1025,8 @@ bool plat_keyboard(const char *guide, const char *initial, char *out, size_t out
     snprintf(out, outn, "%s", t);
     return true;
 }
+
+bool plat_launch_application(uint64_t app_id) {
+    (void)app_id;
+    return false;   // the preview runs on a PC: nothing to launch
+}

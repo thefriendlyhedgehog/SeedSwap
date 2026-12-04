@@ -153,6 +153,9 @@ SigSource plat_signature_source(void);
 // HEN's protocol version (14 from kaiHEN 20261201.1: HEN gives plugins FS's process), -1 when HEN doesn't
 // answer. The PC preview reads SEEDSWAP_HEN_PROTOCOL; unset, 14.
 int plat_hen_protocol(void);
+// Ask the system to start an application (a HOME forwarder's launcher): false when the console
+// refused, or when this is not running as an application (an applet may not ask).
+bool plat_launch_application(uint64_t app_id);
 // Signature patches: 1 = on, 0 = off, -1 = none this boot (or the plugin has no FS process yet). Setting them
 // changes FS at once and the choice is kept for later starts (by HEN, or by the plugin in SD:/kaihen/config/
 // seedswap-sig.txt); 0 = done, else the result. The PC preview keeps the choice in the card's

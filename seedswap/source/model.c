@@ -10,6 +10,7 @@
 
 #include "compat_words.h"
 #include "home.h"
+#include "platform.h"
 #include "nsp.h"
 #include "sigcmd.h"
 #include "stage.h"
@@ -1384,6 +1385,79 @@ static const char *save_id(const Library *L, const Game *g, const Host *H) {
     char *out = id[turn++ & 1];
     builtin_id(H, out, sizeof(id[0]));
     return out;
+}
+
+static bool launch_progress(float frac, const char *text) {
+    (void)frac;
+    (void)text;
+    return true;   // never stop a switch the user asked for by tapping a tile
+}
+
+// True when SD:/switch/seedswap/launch.ini names a game ("game=<title id in hex>"): the one-shot
+// way to try launch mode from hbmenu, which can't pass arguments. The file is deleted once read.
+bool lib_launch_pending(char *out, size_t n) {
+    char path[160];
+    snprintf(path, sizeof(path), "%s/launch.ini", SS_ROOT);
+    VfsFile *f = vfs_open(VFS_SD, path, false);
+    if (!f) return false;
+    char text[256] = "";
+    size_t got = 0;
+    vfs_read(f, 0, text, sizeof(text) - 1, &got);
+    vfs_close(f);
+    text[got] = 0;
+    char *g = strstr(text, "game=");
+    bool ok = false;
+    if (g) {
+        g += 5;
+        size_t k = strspn(g, "0123456789abcdefABCDEF");
+        if (k >= 8 && k < n) {
+            snprintf(out, n, "%.*s", (int)k, g);
+            ok = true;
+        }
+    }
+    vfs_delete(VFS_SD, path);   // one shot, even when it didn't name a game
+    if (!ok) app_log("ERROR launch.ini did not name a game in hex");
+    return ok;
+}
+
+int lib_launch(const char *title, char *err, size_t errn) {
+    uint64_t id = strtoull(title ? title : "", NULL, 16);
+    if (!id) { snprintf(err, errn, "No game was named."); return 1; }
+    Library *L = calloc(1, sizeof(*L));
+    if (!L) { snprintf(err, errn, "Not enough memory."); return 1; }
+    app_log("launch mode: %016llx", (unsigned long long)id);
+    lib_load(L);
+    int gi = -1;
+    for (int i = 0; i < L->count; i++)
+        if (!L->games[i].builtin && L->games[i].title_id == id) gi = i;
+    if (gi < 0) {
+        snprintf(err, errn, "%016llx is not in the library.", (unsigned long long)id);
+        free(L);
+        return 1;
+    }
+    Game *g = &L->games[gi];
+    if (!g->active) {
+        int hi = g->host >= 0 ? g->host : L->host;
+        if (hi < 0) {
+            snprintf(err, errn, "%s has no host to run in.", g->name);
+            free(L);
+            return 1;
+        }
+        lib_set_host(L, hi);
+        if (!lib_switch(L, gi, launch_progress, err, errn)) {
+            free(L);
+            return 1;
+        }
+    }
+    SigSource src = plat_signature_source();
+    app_log("launch: signature source %d, starting %s with %s in it", (int)src, lib_host(L)->name, g->name);
+    if (!plat_launch_application(lib_host(L)->id)) {
+        snprintf(err, errn, "The console didn't take the launch of %s.", lib_host(L)->name);
+        free(L);
+        return 1;
+    }
+    free(L);
+    return 0;
 }
 
 bool lib_switch(Library *L, int idx, ProgressFn cb, char *err, size_t errn) {

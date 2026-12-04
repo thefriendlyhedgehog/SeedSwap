@@ -117,6 +117,11 @@ const char *lib_switch_blocker(const Library *L, int idx);  // NULL when switchi
 // must only be started on the play user.
 bool lib_host_unguarded(const Library *L);
 bool lib_switch(Library *L, int idx, ProgressFn cb, char *err, size_t errn);
+// Launcher mode (a HOME forwarder's NRO): switch the game named in hex into its host, then ask the
+// system to start that host. 0 = the launch was asked for, else a message in err.
+int lib_launch(const char *title_hex, char *err, size_t errn);
+// A one-shot SD:/switch/seedswap/launch.ini naming a game (game=<hex>); deletes the file.
+bool lib_launch_pending(char *out, size_t n);
 // An "Unrecognised game" (a host's folder holds files SeedSwap doesn't know) added to the library as it is, as the
 // host's active game.
 bool lib_adopt_unknown(Library *L, int idx, char *err, size_t errn);

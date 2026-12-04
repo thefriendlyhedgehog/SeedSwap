@@ -851,6 +851,17 @@ static void plugin_give_fs(void) {
     else app_log("signature plugin: FS's process handed over");
 }
 
+bool plat_launch_application(uint64_t app_id) {
+    if (appletGetAppletType() != AppletType_Application) {
+        app_log("launch: not running as an application, so the system can't be asked");
+        return false;
+    }
+    Result rc = appletRequestLaunchApplication(app_id, NULL);
+    if (R_FAILED(rc)) app_log("launch: appletRequestLaunchApplication(%016llx) failed: 0x%x",
+                               (unsigned long long)app_id, rc);
+    return R_SUCCEEDED(rc);
+}
+
 SigSource plat_signature_source(void) {
     plat_layeredfs();
     if (g_hen_patches) return SIGSRC_HEN;
